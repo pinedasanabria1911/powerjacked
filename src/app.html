@@ -329,15 +329,23 @@ nav button[aria-current="true"]{background:var(--accent-soft);color:var(--accent
 
       <div class="card">
         <header>
-          <span class="lbl">Achilles eccentrics</span>
+          <span class="lbl">Achilles maintenance · left calf</span>
           <span class="note" id="rehabNote"></span>
         </header>
         <div class="checks">
-          <label class="chk" id="chkAm"><input type="checkbox" id="rehabAm">Today AM</label>
-          <label class="chk" id="chkPm"><input type="checkbox" id="rehabPm">Today PM</label>
+          <label class="chk" id="chkAm"><input type="checkbox" id="rehabAm">Done today</label>
         </div>
-        <p class="hint">Alfredson protocol, 3×15 straight-knee plus bent-knee heel drops.
-          Kept separate from gym calf and lower-body work.</p>
+        <div class="form">
+          <div class="f"><label for="rehabLoad">Added load (lb)</label>
+            <input type="number" id="rehabLoad" step="1" inputmode="decimal" placeholder="0"></div>
+          <div class="f"><label for="rehabPain">Morning Achilles pain (0-10)</label>
+            <input type="number" id="rehabPain" step="1" min="0" max="10" inputmode="numeric" placeholder="–"></div>
+        </div>
+        <p class="hint">Left leg only, Mon, Wed and Fri: single-leg calf raise on a step, holding a
+          rail, heel to step level, 3×12-15; then seated single-leg calf raise with a DB on the knee,
+          3×12-15. 3 s up, 3 s down. Add load once every set reaches 15 with no reaction next
+          morning. Log first-steps pain every morning: above 3/10, or worse than the day before,
+          drop one load level. Right leg: no calf raises until PT clears it.</p>
       </div>
     </div>
   </section>
@@ -355,17 +363,20 @@ nav button[aria-current="true"]{background:var(--accent-soft);color:var(--accent
             <input type="number" id="wBf" step="0.1" inputmode="decimal" placeholder="—"></div>
           <div class="f"><label for="wMm">Muscle mass %</label>
             <input type="number" id="wMm" step="0.1" inputmode="decimal" placeholder="—"></div>
+          <div class="f"><label for="wWaist">Waist at navel (cm)</label>
+            <input type="number" id="wWaist" step="0.1" inputmode="decimal" placeholder="weekly"></div>
           <div class="btnrow wide"><button class="btn" id="wSave" type="button">Save weigh-in</button></div>
         </div>
         <p class="hint">Both percentages are optional. Leave them blank on days the scale doesn't
           give them; they are stored with the weigh-in and plotted separately from your InBody
-          check-ins.</p>
+          check-ins. Waist once a week with the same morning weigh-in: relaxed, end of a normal
+          exhale, tape level at the navel, average of 2 to 3 readings. Judge it over 3 to 4 weeks.</p>
       </div>
       <div class="card">
         <header><span class="lbl">Recent entries</span><span class="note" id="wCount"></span></header>
         <div class="scroll">
           <table>
-            <thead><tr><th>Date</th><th>kg</th><th>7-day avg</th><th>Δ week</th><th>BF %</th><th>MM %</th><th></th></tr></thead>
+            <thead><tr><th>Date</th><th>kg</th><th>7-day avg</th><th>Δ week</th><th>BF %</th><th>MM %</th><th>Waist cm</th><th></th></tr></thead>
             <tbody id="wRows"></tbody>
           </table>
         </div>
@@ -731,6 +742,8 @@ if(S.meta.programV !== PROGRAM_V){
 /* ---------- helpers ---------- */
 const byDateAsc = (a,b)=> a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
 function sortAll(){ [S.weighins,S.nutrition,S.workouts,S.bodycomp,S.rehab].forEach(a=>a.sort(byDateAsc)); }
+// a rehab day is done when its session flag is set, or, on Alfredson-era rows, when either dose was
+const rehabDone = d => d.done != null ? !!d.done : !!(d.am || d.pm);
 const last = a => a.length ? a[a.length-1] : null;
 const n1 = v => v==null||isNaN(v) ? "–" : v.toFixed(1);
 const n0 = v => v==null||isNaN(v) ? "–" : Math.round(v).toLocaleString("en-US");
@@ -1110,14 +1123,15 @@ function renderOverview(){
   // rehab
   const today = todayISO();
   let r = S.rehab.find(x=>x.date===today);
-  if(!r){ r = {date:today, am:false, pm:false}; S.rehab.push(r); }
-  document.getElementById("rehabAm").checked = r.am;
-  document.getElementById("rehabPm").checked = r.pm;
-  document.getElementById("chkAm").classList.toggle("on", r.am);
-  document.getElementById("chkPm").classList.toggle("on", r.pm);
-  const r14 = S.rehab.slice(-14);
-  const done = r14.reduce((s,x)=>s+(x.am?1:0)+(x.pm?1:0), 0);
-  document.getElementById("rehabNote").textContent = done+"/"+(r14.length*2)+" doses, 14 days";
+  if(!r){ r = {date:today, done:false}; S.rehab.push(r); }
+  document.getElementById("rehabAm").checked = rehabDone(r);
+  document.getElementById("chkAm").classList.toggle("on", rehabDone(r));
+  const rl = document.getElementById("rehabLoad"), rp = document.getElementById("rehabPain");
+  if(document.activeElement !== rl) rl.value = r.load ?? "";
+  if(document.activeElement !== rp) rp.value = r.pain ?? "";
+  const r7 = S.rehab.filter(x=>x.date>=shiftDays(today,-6));
+  document.getElementById("rehabNote").textContent = r7.filter(rehabDone).length + "/3 sessions, 7 days"
+    + (r.pain!=null ? " · pain " + r.pain + "/10 today" : "");
 
   const through = dataThrough();
   document.getElementById("mastSub").textContent =
@@ -1137,6 +1151,7 @@ function renderWeight(){
         <td class="${dl<0?"c-good":dl>0?"c-crit":""}">${isNaN(dl)?"–":(dl<0?"":"+")+n1(dl)}</td>
         <td class="${r.d.bf==null?"c-mute":""}">${r.d.bf==null?"–":n1(r.d.bf)}</td>
         <td class="${r.d.mm==null?"c-mute":""}">${r.d.mm==null?"–":n1(r.d.mm)}</td>
+        <td class="${r.d.waist==null?"c-mute":""}">${r.d.waist==null?"–":n1(r.d.waist)}</td>
         <td><button class="x" data-del-w="${r.d.date}" aria-label="Delete entry">✕</button></td></tr>`;
     }).join("");
 }
@@ -1553,14 +1568,17 @@ const num = id => parseFloat(document.getElementById(id).value);
 document.getElementById("wSave").addEventListener("click", ()=>{
   const date = document.getElementById("wDate").value, kg = num("wKg");
   if(!date || isNaN(kg)){ toast("Enter a date and a weight"); return; }
-  const bf = num("wBf"), mm = num("wMm");
+  const bf = num("wBf"), mm = num("wMm"), waist = num("wWaist");
   const rec = {date, kg};
   if(!isNaN(bf)) rec.bf = bf;
   if(!isNaN(mm)) rec.mm = mm;
+  // re-saving a day's weight keeps a waist logged earlier that day unless a new one is given
+  const prevWaist = (S.weighins.find(d=>d.date===date) || {}).waist;
+  if(!isNaN(waist)) rec.waist = waist; else if(prevWaist!=null) rec.waist = prevWaist;
   S.weighins = S.weighins.filter(d=>d.date!==date);
   S.weighins.push(rec);
-  save(); renderAll(); ["wKg","wBf","wMm"].forEach(i=>document.getElementById(i).value="");
-  toast(rec.bf!=null||rec.mm!=null ? "Weigh-in and composition saved" : "Weigh-in saved");
+  save(); renderAll(); ["wKg","wBf","wMm","wWaist"].forEach(i=>document.getElementById(i).value="");
+  toast(rec.bf!=null||rec.mm!=null||!isNaN(waist) ? "Weigh-in and measurements saved" : "Weigh-in saved");
 });
 /* Pull kcal and macros out of text copied off a Cal AI screen, English or Spanish. */
 function parseMacros(text){
@@ -1702,12 +1720,23 @@ document.getElementById("tSave").addEventListener("click", ()=>{
 });
 
 /* ---------- rehab ---------- */
-["rehabAm","rehabPm"].forEach(id=>{
+// Achilles maintenance: one session flag, the added load and the morning pain score per day.
+// Rows from the Alfredson era carry am/pm instead; either dose counts as a done day.
+function rehabToday(){
+  const today = todayISO();
+  let r = S.rehab.find(x=>x.date===today);
+  if(!r){ r = {date:today, done:false}; S.rehab.push(r); }
+  return r;
+}
+document.getElementById("rehabAm").addEventListener("change", e=>{
+  const r = rehabToday();
+  r.done = e.target.checked; delete r.am; delete r.pm;
+  save(); renderOverview();
+});
+[["rehabLoad","load",0,1000],["rehabPain","pain",0,10]].forEach(([id,key,lo,hi])=>{
   document.getElementById(id).addEventListener("change", e=>{
-    const today = todayISO();
-    let r = S.rehab.find(x=>x.date===today);
-    if(!r){ r = {date:today, am:false, pm:false}; S.rehab.push(r); }
-    r[id === "rehabAm" ? "am" : "pm"] = e.target.checked;
+    const r = rehabToday(), v = parseFloat(e.target.value);
+    if(isNaN(v)) delete r[key]; else r[key] = Math.min(hi, Math.max(lo, v));
     save(); renderOverview();
   });
 });
@@ -2070,9 +2099,11 @@ function buildSummary(){
   const doneIds = new Set(w7.map(w=>w.day));
   S.program.forEach(d=>{ if(!doneIds.has(d.id))
     flags.push("Session " + d.id + " (" + d.name + ") not logged in the last 7 days"); });
-  const fullRehab = r7.filter(d=>d.am && d.pm).length;
-  if(fullRehab < r7.length)
-    flags.push("Achilles eccentrics completed both doses on " + fullRehab + "/" + r7.length + " days");
+  const achDone = r7.filter(rehabDone).length;
+  if(achDone < 3) flags.push("Achilles maintenance done on " + achDone + "/3 planned days");
+  const achPain = r7.filter(d=>d.pain > 3);
+  if(achPain.length) flags.push("Morning Achilles pain above 3/10 on " + achPain.length + " day(s), max "
+    + Math.max(...achPain.map(d=>d.pain)) + "/10");
   if(n7.length < 7) flags.push("Nutrition logged on " + n7.length + "/7 days");
   const lowProt = n7.filter(d=>d.protein_g < pt).length;
   if(lowProt) flags.push("Protein below " + pt + " g on " + lowProt + " of " + n7.length + " logged days");
@@ -2089,7 +2120,8 @@ function buildSummary(){
     flags.push(c.name + " (" + c.day + ") fell below its rep floor"));
 
   const last14 = S.weighins.slice(-14).map(d=>({date:d.date, weight_kg:d.kg,
-    ...(d.bf!=null?{bf_pct:d.bf}:{}), ...(d.mm!=null?{muscle_pct:d.mm}:{})}));
+    ...(d.bf!=null?{bf_pct:d.bf}:{}), ...(d.mm!=null?{muscle_pct:d.mm}:{}),
+    ...(d.waist!=null?{waist_cm:d.waist}:{})}));
   const ib = last(S.bodycomp);
 
   return {
@@ -2130,7 +2162,19 @@ function buildSummary(){
     body_composition: {
       latest_inbody: ib ? {date:ib.date, weight_kg:ib.weight_kg, smm_kg:ib.smm_kg, bf_pct:ib.bf_pct} : null,
       latest_scale: (()=>{ const d = [...S.weighins].reverse().find(x=>x.bf!=null);
-        return d ? {date:d.date, bf_pct:d.bf, muscle_pct:d.mm ?? null} : null; })()
+        return d ? {date:d.date, bf_pct:d.bf, muscle_pct:d.mm ?? null} : null; })(),
+      // latest waist against the most recent reading at least 28 days older
+      waist: (()=>{ const ws = S.weighins.filter(x=>x.waist!=null), d = last(ws);
+        if(!d) return null;
+        const ref = [...ws].reverse().find(x=>x.date<=shiftDays(d.date,-28));
+        return {date:d.date, waist_cm:d.waist,
+          change_4wk_cm: ref ? +(d.waist - ref.waist).toFixed(1) : null}; })()
+    },
+    achilles: {
+      sessions_last_7_days: achDone, planned: 3,
+      latest_load_lb: (()=>{ const d = [...S.rehab].reverse().find(x=>x.load!=null); return d ? d.load : null; })(),
+      max_morning_pain_7d: (()=>{ const p = r7.filter(x=>x.pain!=null).map(x=>x.pain);
+        return p.length ? Math.max(...p) : null; })()
     },
     flags,
     data_note: "Generated by Powerjacked. Synthetic demo data unless stated otherwise."
@@ -2194,6 +2238,15 @@ function summaryMarkdown(){
   if(ib) L.push("- InBody " + ib.date + ": " + ib.weight_kg + " kg, SMM " + ib.smm_kg
     + " kg, BF " + ib.bf_pct + " %");
   if(sc) L.push("- Scale " + sc.date + ": BF " + sc.bf_pct + " %, muscle " + (sc.muscle_pct ?? "–") + " %");
+  const wa = j.body_composition.waist;
+  if(wa) L.push("- Waist " + wa.date + ": " + wa.waist_cm + " cm"
+    + (wa.change_4wk_cm!=null ? " (" + (wa.change_4wk_cm>0?"+":"") + wa.change_4wk_cm + " cm vs 4 weeks)" : ""));
+  L.push("");
+  L.push("## Achilles maintenance (left calf)");
+  const ac = j.achilles;
+  L.push("- Sessions, last 7 days: " + ac.sessions_last_7_days + "/" + ac.planned
+    + " · latest added load: " + (ac.latest_load_lb ?? "–") + " lb"
+    + " · max morning pain: " + (ac.max_morning_pain_7d ?? "–") + "/10");
   L.push("");
   L.push("## Flags");
   if(j.flags.length) j.flags.forEach(f=> L.push("- " + f));
@@ -2216,8 +2269,8 @@ function exportTables(){
   const avg = rolling(S.weighins, 7, d=>d.kg);
   const t = [];
   t.push({name:"weighins.csv", text: csv(
-    ["date","weight_kg","rolling_7d_avg","bf_pct","muscle_pct"],
-    S.weighins.map((d,i)=>[d.date, d.kg, avg[i].toFixed(2), d.bf ?? "", d.mm ?? ""]))});
+    ["date","weight_kg","rolling_7d_avg","bf_pct","muscle_pct","waist_cm"],
+    S.weighins.map((d,i)=>[d.date, d.kg, avg[i].toFixed(2), d.bf ?? "", d.mm ?? "", d.waist ?? ""]))});
   const sets = [];
   S.workouts.forEach(w=> ssGroups(w.exercises).forEach((g,gi)=> g.forEach((xi,k)=>{
     const e = w.exercises[xi], ord = ordLabel(gi, k, g.length);
@@ -2240,8 +2293,9 @@ function exportTables(){
     S.workouts.filter(w=>w.mobility)
       .map(w=>[w.date, w.day, w.mobility.lower?1:0, w.mobility.upper?1:0]))});
   t.push({name:"rehab.csv", text: csv(
-    ["date","am","pm"],
-    S.rehab.map(d=>[d.date, d.am?1:0, d.pm?1:0]))});
+    ["date","done","load_lb","morning_pain","legacy_am","legacy_pm"],
+    S.rehab.map(d=>[d.date, rehabDone(d)?1:0, d.load ?? "", d.pain ?? "",
+      d.am==null?"":(d.am?1:0), d.pm==null?"":(d.pm?1:0)]))});
   t.push({name:"program.json", text: JSON.stringify(
     {program:S.program, settings:S.settings}, null, 2)});
   return t;
