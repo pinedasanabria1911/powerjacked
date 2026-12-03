@@ -324,7 +324,7 @@ nav button[aria-current="true"]{background:var(--accent-soft);color:var(--accent
           </header>
           <svg class="chart" id="tChart" viewBox="0 0 640 180" role="img"
                aria-label="Total weekly training tonnage in kilograms"></svg>
-          <div class="legend"><span><i style="background:var(--accent)"></i>kg lifted per week</span></div>
+          <div class="legend"><span><i style="background:var(--accent)"></i><span id="tLegend">kg lifted per week</span></span></div>
         </div>
       </div>
 
@@ -483,7 +483,7 @@ nav button[aria-current="true"]{background:var(--accent-soft);color:var(--accent
         <header><span class="lbl">Session history</span><span class="note" id="tCount"></span></header>
         <div class="scroll">
           <table>
-            <thead><tr><th>Date</th><th>Day</th><th>Sets</th><th>Tonnage kg</th><th>Avg RPE</th><th>Z2</th></tr></thead>
+            <thead><tr><th>Date</th><th>Day</th><th>Sets</th><th id="tTonHd">Tonnage kg</th><th>Avg RPE</th><th>Z2</th></tr></thead>
             <tbody id="tRows"></tbody>
           </table>
         </div>
@@ -580,6 +580,11 @@ nav button[aria-current="true"]{background:var(--accent-soft);color:var(--accent
             <input type="number" id="sRate" step="0.05" inputmode="decimal"></div>
           <div class="f"><label for="sProt">Protein (g per kg goal)</label>
             <input type="number" id="sProt" step="0.1" inputmode="decimal"></div>
+          <div class="f"><label for="sUnit">Training load unit</label>
+            <select id="sUnit">
+              <option value="kg">Kilograms (kg)</option>
+              <option value="lb">Pounds (lb)</option>
+            </select></div>
           <div class="f"><label for="sKcalMode">Calorie target</label>
             <select id="sKcalMode">
               <option value="auto">From measured maintenance</option>
@@ -983,6 +988,15 @@ const rehabDone = d => d.done != null ? !!d.done : !!(d.am || d.pm);
 const last = a => a.length ? a[a.length-1] : null;
 const n1 = v => v==null||isNaN(v) ? "–" : v.toFixed(1);
 const n0 = v => v==null||isNaN(v) ? "–" : Math.round(v).toLocaleString("en-US");
+/* ---------- load unit ----------
+   Loads are always stored in kg. settings.loadUnit ("kg" or "lb") only changes what is shown
+   and typed, so switching it never rewrites a logged workout. */
+const KG_PER_LB = 0.45359237;
+const loadUnit = () => S.settings.loadUnit === "lb" ? "lb" : "kg";
+const toUnit = kg => loadUnit() === "lb" ? kg / KG_PER_LB : kg;
+const fromUnit = v => loadUnit() === "lb" ? v * KG_PER_LB : v;
+// lb to one decimal (a 2.5 lb plate), kg to two (a 1.25 kg plate)
+const loadTxt = kg => { const f = loadUnit() === "lb" ? 10 : 100; return String(Math.round(toUnit(kg)*f)/f); };
 const mean = a => a.length ? a.reduce((s,x)=>s+x,0)/a.length : NaN;
 const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const fmtDate = d => { const p = d.split("-"); return p[2]+" "+MON[+p[1]-1]; };
@@ -1117,7 +1131,7 @@ function progressionCalls(){
         out.push({name:def.name, day:day.id, act:"add a set", tone:"good"});
       else if(allTop)
         out.push({name:def.name, day:day.id, tone:"good",
-          act: fixed ? "+"+def.step+" kg" : "+"+def.step+" kg, back to "+def.lo});
+          act: fixed ? "+"+def.step+" "+loadUnit() : "+"+def.step+" "+loadUnit()+", back to "+def.lo});
       else if(anyLow)
         out.push({name:def.name, day:day.id, act:"hold", tone:"crit"});
     });
@@ -1311,9 +1325,12 @@ function renderOverview(){
 
   const wt = weeklyTonnage();
   document.getElementById("tNote").textContent =
-    wt.values.length ? n0(last(wt.values)) + " kg this week" : "no sessions yet";
+    wt.values.length ? n0(toUnit(last(wt.values))) + " " + loadUnit() + " this week" : "no sessions yet";
+  document.getElementById("tLegend").textContent = loadUnit() + " lifted per week";
+  document.getElementById("tChart").setAttribute("aria-label",
+    "Total weekly training tonnage in " + (loadUnit() === "lb" ? "pounds" : "kilograms"));
   if(wt.values.length) drawBars(document.getElementById("tChart"), {
-    values:wt.values, yfmt:v=>Math.round(v/1000)+"k", labels:[wt.labels[0], last(wt.labels)]
+    values:wt.values.map(toUnit), yfmt:v=>Math.round(v/1000)+"k", labels:[wt.labels[0], last(wt.labels)]
   });
   else chartEmpty(document.getElementById("tChart"), "No sessions logged yet");
 
@@ -1418,7 +1435,7 @@ function buildDraft(dayId, prefill){
   const def = dayDef(dayId), prev = lastSessionFor(dayId);
   return {day:dayId, ex: ssNormalize(def.ex.map(x=>{
     const p = prev ? prev.exercises.find(e=>e.name===x.name) : null;
-    const sets = (prefill && p) ? p.sets.map(s=>({reps:s.reps, kg:s.kg, rpe:s.rpe}))
+    const sets = (prefill && p) ? p.sets.map(s=>({reps:s.reps, kg:s.kg ? loadTxt(s.kg) : s.kg, rpe:s.rpe}))
       : Array.from({length:x.sets}, ()=>({reps:"",kg:"",rpe:""}));
     // the program's pairing is the starting point; the session can depart from it
     return {def:x, prev:p, sets, ss:!!x.ss};
@@ -1459,7 +1476,7 @@ function renderTraining(){
   const groups = ssGroups(draft.ex);
   const card = (ei, ord) => {
     const e = draft.ex[ei];
-    const pv = e.prev ? e.prev.sets.map(s=>`${s.reps}×${s.kg||"BW"}`).join("  ") : "no prior data";
+    const pv = e.prev ? e.prev.sets.map(s=>`${s.reps}×${s.kg ? loadTxt(s.kg) : "BW"}`).join("  ") : "no prior data";
     const range = e.def.lo === e.def.hi ? e.def.lo : e.def.lo+"–"+e.def.hi;
     return `<div class="ex">
       <header><span class="nm"><span class="ord">${ord}</span>${esc(e.def.name)}</span>
@@ -1467,11 +1484,11 @@ function renderTraining(){
       <div class="prev" style="margin:2px 0 8px">${esc(e.def.group)} · last: ${esc(pv)}</div>
       <div class="sets">
         <div class="setrow"><span class="n"></span>
-          <span class="lbl">Reps</span><span class="lbl">kg</span><span class="lbl">RPE</span><span></span></div>
+          <span class="lbl">Reps</span><span class="lbl">${loadUnit()}</span><span class="lbl">RPE</span><span></span></div>
         ${e.sets.map((s,si)=>`<div class="setrow">
           <span class="n">${si+1}</span>
           <input type="number" inputmode="numeric" value="${s.reps}" data-e="${ei}" data-s="${si}" data-k="reps" aria-label="Reps set ${si+1}">
-          <input type="number" inputmode="decimal" step="0.5" value="${s.kg}" data-e="${ei}" data-s="${si}" data-k="kg" aria-label="Load set ${si+1}">
+          <input type="number" inputmode="decimal" step="${loadUnit()==='lb' ? 1 : 0.5}" value="${s.kg}" data-e="${ei}" data-s="${si}" data-k="kg" aria-label="Load set ${si+1} (${loadUnit()})">
           <input type="number" inputmode="decimal" step="0.5" value="${s.rpe}" data-e="${ei}" data-s="${si}" data-k="rpe" aria-label="RPE set ${si+1}">
           <button class="x" data-rm-set="${ei}:${si}" aria-label="Remove set">✕</button>
         </div>`).join("")}
@@ -1498,6 +1515,7 @@ function renderTraining(){
 // cardio and mobility rows have no sets to report, so they say what they were instead
 function renderSessionHistory(){
   document.getElementById("tCount").textContent = S.workouts.length + " sessions";
+  document.getElementById("tTonHd").textContent = "Tonnage " + loadUnit();
   document.getElementById("tRows").innerHTML = S.workouts.slice(-25).reverse().map(w=>{
     const z2 = w.zone2 ? w.zone2+"′" + (w.hrAvg||w.hrMax
       ? " · " + (w.hrAvg||"–") + "/" + (w.hrMax||"–") : "") : "–";
@@ -1507,7 +1525,7 @@ function renderSessionHistory(){
       <td>${z2}</td></tr>`;
     const rpes = w.exercises.flatMap(e=>e.sets.map(s=>s.rpe)).filter(v=>v);
     return `<tr><td>${fmtDate(w.date)}</td><td>${esc(w.day)}</td><td>${setCount(w)}</td>
-      <td>${n0(tonnage(w))}</td><td>${n1(mean(rpes))}</td>
+      <td>${n0(toUnit(tonnage(w)))}</td><td>${n1(mean(rpes))}</td>
       <td>${z2}</td></tr>`;
   }).join("");
 }
@@ -1520,8 +1538,9 @@ const RM_CAP = 12;
 const e1rm = (kg, reps) => (kg > 0 && reps >= 1 && reps <= RM_CAP) ? kg * (1 + reps/30) : 0;
 const rmLoad = (rm1, reps) => rm1 / (1 + reps/30);
 const round25 = v => Math.round(v*4)/4;   // the smallest jump most gyms can actually make
-const rmKg = v => String(round25(v));     // 116.75, not a tidy 116.8 the plates cannot make
-const kgTxt = v => String(Math.round(v*100)/100);
+// takes kg and answers in the chosen unit: kg to the quarter (116.75, not a tidy 116.8 the plates
+// cannot make), lb to the half
+const rmKg = v => loadUnit() === "lb" ? String(Math.round(toUnit(v)*2)/2) : String(round25(v));
 const RM_WINDOWS = {current:"in the last session with this exercise", lifetime:"in all logged history",
   "3m":"in the last 3 months", "6m":"in the last 6 months"};
 let rm = {name:"", tab:"current"};
@@ -1535,7 +1554,7 @@ function rmHistory(name){
   if(draft){
     const today = document.getElementById("tDate").value || todayISO();
     draft.ex.forEach(e=>{ if(e.def.name !== name) return;
-      e.sets.forEach(s=>{ const kg = parseFloat(s.kg), reps = parseInt(s.reps);
+      e.sets.forEach(s=>{ const kg = fromUnit(parseFloat(s.kg)), reps = parseInt(s.reps);
         const v = e1rm(kg, reps);
         if(v) out.push({date:today, kg, reps, rm:v}); }); });
   }
@@ -1573,10 +1592,10 @@ function renderRm(){
   } else {
     const rows = [];
     for(let r=2; r<=11; r++) rows.push(`<tr${r===best.reps ? ' class="top"' : ""}>
-      <td>${rmKg(rmLoad(best.rm, r))} kg</td><td>${r}</td></tr>`);
+      <td>${rmKg(rmLoad(best.rm, r))} ${loadUnit()}</td><td>${r}</td></tr>`);
     document.getElementById("rmBody").innerHTML = `
-      <div class="rmbig">${rmKg(best.rm)} <span>kg estimated 1RM</span></div>
-      <div class="rmfrom">from ${kgTxt(best.kg)} kg × ${best.reps} on ${esc(fmtDate(best.date))}</div>
+      <div class="rmbig">${rmKg(best.rm)} <span>${loadUnit()} estimated 1RM</span></div>
+      <div class="rmfrom">from ${loadTxt(best.kg)} ${loadUnit()} × ${best.reps} on ${esc(fmtDate(best.date))}</div>
       <table class="rmtable" style="margin-top:10px">
         <thead><tr><th>Weight</th><th>Reps</th></tr></thead>
         <tbody>${rows.join("")}</tbody></table>`;
@@ -1639,8 +1658,8 @@ function renderMaxes(){
       <div class="mxrows">${list.map(r=>`
         <button class="mxrow" type="button" data-mx="${esc(r.name)}">
           <span><span class="nm">${esc(r.name)}</span>
-            <span class="from">${kgTxt(r.best.kg)} kg × ${r.best.reps} · ${esc(fmtDate(r.best.date))}</span></span>
-          <span class="val">${rmKg(r.best.rm)} <i>kg</i></span>
+            <span class="from">${loadTxt(r.best.kg)} ${loadUnit()} × ${r.best.reps} · ${esc(fmtDate(r.best.date))}</span></span>
+          <span class="val">${rmKg(r.best.rm)} <i>${loadUnit()}</i></span>
         </button>`).join("")}</div>
     </div>`;
   }).join("");
@@ -1706,6 +1725,7 @@ function renderSetup(){
   document.getElementById("sHi").value = s.goalHi;
   document.getElementById("sRate").value = s.rate;
   document.getElementById("sProt").value = s.proteinPerKg;
+  document.getElementById("sUnit").value = loadUnit();
   document.getElementById("sKcalMode").value = s.kcalMode;
   document.getElementById("sKcal").value = s.kcalManual;
   document.getElementById("sFloor").value = s.sessionFloor;
@@ -1744,7 +1764,7 @@ function renderSetup(){
         <input class="nm" type="text" value="${esc(x.group)}" data-d="${di}" data-x="${xi}" data-xk="group"
                placeholder="muscle group" aria-label="Muscle group">
         <input class="num" type="number" value="${x.step}" data-d="${di}" data-x="${xi}" data-xk="step"
-               step="0.5" aria-label="Load step kg" title="Load step in kg">
+               step="0.5" aria-label="Load step ${loadUnit()}" title="Load step in ${loadUnit()}">
         <span class="moves">
           <button class="btn ghost sm" data-mv="${di}:${xi}:-1" type="button" aria-label="Move up">↑</button>
           <button class="btn ghost sm" data-mv="${di}:${xi}:1" type="button" aria-label="Move down">↓</button>
@@ -1934,7 +1954,7 @@ document.getElementById("tSave").addEventListener("click", ()=>{
       // is left at the top of the list has nothing above it to be supersetted with
       const exercises = ssNormalize(draft.ex.map(e=>{
           const r = {name:e.def.name,
-            sets:e.sets.map(s=>({reps:parseInt(s.reps)||0, kg:parseFloat(s.kg)||0, rpe:parseFloat(s.rpe)||0}))
+            sets:e.sets.map(s=>({reps:parseInt(s.reps)||0, kg:Math.round(fromUnit(parseFloat(s.kg)||0)*100)/100, rpe:parseFloat(s.rpe)||0}))
               .filter(s=>s.reps > 0)};
           if(e.ss) r.ss = true;
           return r;
@@ -1989,6 +2009,14 @@ document.getElementById("sSave").addEventListener("click", ()=>{
   s.phaseName = document.getElementById("sPhase").value.trim() || "Cut 1";
   s.mode = document.getElementById("sMode").value;
   s.goalLo = lo; s.goalHi = hi;
+  const unit = document.getElementById("sUnit").value;
+  if(unit !== loadUnit()){
+    // a session still open holds typed loads in the old unit: carry them across
+    const open = draft ? draft.ex.map(e=>e.sets.map(x=>fromUnit(parseFloat(x.kg)))) : null;
+    s.loadUnit = unit; s.loadUnitSince = todayISO();
+    if(open) draft.ex.forEach((e,ei)=> e.sets.forEach((x,si)=>{
+      const kg = open[ei][si]; if(!isNaN(kg) && kg) x.kg = loadTxt(kg); }));
+  }
   s.rate = num("sRate") || 0;
   s.proteinPerKg = num("sProt") || 2;
   s.kcalMode = document.getElementById("sKcalMode").value;
