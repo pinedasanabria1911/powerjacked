@@ -863,6 +863,24 @@ function weeklyRate(){
   return a.length < 14 ? NaN : a[a.length-1] - a[a.length-8];
 }
 
+/* ---------- one-off repair: 2026-12-01 BA2 ----------
+   That session was typed in pounds into the kg field. The data repo is fixed, but a device that
+   still holds the old copy would win the per-record merge and push it back. This recognises the
+   old copy by its pulldown loads (100, 120, 120) and converts it; a fixed or re-saved record
+   never matches, so it is safe to run on every load and merge. Remove once all devices synced. */
+function fixBA2Units(st){
+  const w = st.workouts.find(x=>x.date === "2026-12-01" && x.day === "BA2");
+  const pd = w && w.exercises.find(e=>e.name.startsWith("Neutral-Grip Pulldown"));
+  if(!pd || pd.sets.map(x=>x.kg).join() !== "100,120,120") return false;
+  w.exercises.forEach(e=>e.sets.forEach(x=>{
+    if(!x.kg) return;
+    if(e.name.startsWith("Stability-Ball Crunch") && x.kg === 2) x.kg = 20;   // typo, confirmed 20 lb
+    x.kg = Math.round(x.kg * KG_PER_LB * 100) / 100;
+  }));
+  return true;
+}
+if(fixBA2Units(S)) saveLocal();   // the pull at startup pushes it
+
 /* ---------- training maths ---------- */
 const tonnage = w => w.exercises.reduce((s,e)=> s + e.sets.reduce((t,x)=> t + x.reps*(x.kg||0), 0), 0);
 const setCount = w => w.exercises.reduce((s,e)=>s+e.sets.length,0);
@@ -1931,6 +1949,12 @@ function mergeState(local, remote){
     (local[k] || []).forEach(r=> map.set(key(r), r));
     out[k] = [...map.values()].sort(byDateAsc);
   });
+  fixBA2Units(out);
+  // a device that never chose a load unit takes the one the repo has
+  if(!(local.settings && local.settings.loadUnit) && remote.settings && remote.settings.loadUnit){
+    out.settings = Object.assign({}, out.settings, {loadUnit: remote.settings.loadUnit,
+      loadUnitSince: remote.settings.loadUnitSince});
+  }
   // program and settings are whole-document; keep whichever was edited last
   // a remote still on the retired program never overrides the current one, however new
   if((remote.meta && remote.meta.configAt || 0) > (local.meta && local.meta.configAt || 0)
