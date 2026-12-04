@@ -235,6 +235,9 @@ nav button{background:none;border:0;padding:8px 1px;border-radius:10px;cursor:po
   color:var(--ink-3);display:flex;flex-direction:column;align-items:center;gap:5px}
 nav button svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.7;
   stroke-linecap:round;stroke-linejoin:round}
+nav button{position:relative}
+nav button.dot::after{content:"";position:absolute;top:5px;right:calc(50% - 15px);width:7px;height:7px;
+  border-radius:50%;background:var(--warn,#e0a030)}
 nav button[aria-current="true"]{background:var(--accent-soft);color:var(--accent)}
 
 /* 1RM sheet */
@@ -478,6 +481,7 @@ nav button[aria-current="true"]{background:var(--accent-soft);color:var(--accent
           <button class="btn ghost" id="tPrefill" type="button">Prefill from last</button>
           <button class="btn ghost" id="tClear" type="button">Clear</button>
         </div>
+        <p class="hint" id="tDraftNote" aria-live="polite" style="margin-top:8px"></p>
       </div>
       <div class="card">
         <header><span class="lbl">Session history</span><span class="note" id="tCount"></span></header>
@@ -1470,6 +1474,7 @@ function renderDaySelect(){
 function renderTraining(){
   renderDaySelect();
   const dayId = document.getElementById("tDay").value;
+  draftDay = dayId;
   renderSessionHistory();
   if(!dayId){ document.getElementById("exList").innerHTML = ""; return; }
   const kind = dayKind(dayId), lift = kind === "lift";
@@ -1914,7 +1919,14 @@ document.getElementById("cSave").addEventListener("click", ()=>{
 });
 
 /* ---------- session logger ---------- */
-document.getElementById("tDay").addEventListener("change", ()=>{ draft = null; renderTraining(); });
+document.getElementById("tDay").addEventListener("change", ()=>{
+  const from = draftDay;
+  saveDraftNow(from);                 // the session being left stays recoverable
+  draft = null; resetSideFields();
+  const stored = readDrafts()[document.getElementById("tDay").value];
+  if(stored && applyDraft(stored)) return;
+  renderTraining();
+});
 document.getElementById("tPrefill").addEventListener("click", ()=>{
   const day = document.getElementById("tDay").value;
   if(dayKind(day) !== "lift") return;   // nothing to prefill on a cardio or mobility day
@@ -1985,13 +1997,116 @@ document.getElementById("tSave").addEventListener("click", ()=>{
   }
   S.workouts = S.workouts.filter(w=>!(w.date===date && w.day===day));
   S.workouts.push(rec);
-  save(); draft = null;
+  save(); draft = null; dropDraft(day);
   ["tZone2","tHrAvg","tHrMax"].forEach(i=> document.getElementById(i).value = "");
   ["mobLower","mobUpper"].forEach(i=>{ const c = document.getElementById(i);
     c.checked = false; c.closest(".chk").classList.remove("on"); });
   renderAll();
   toast(kind === "cardio" ? "Zone 2 saved" : kind === "mobility" ? "Mobility saved" : "Session saved");
 });
+
+/* ---------- session autosave ----------
+   A half-logged session lives only in the page, so closing the tab, a reload, or iOS
+   evicting the page threw it away. Every change to the form is now copied to this
+   device a moment later, one draft per session day, under its own key so it never
+   touches the synced record. Saving the session, or pressing Clear, removes the draft.
+   Loads are stored in kg and rebuilt in the current unit, so a unit switch cannot
+   corrupt a draft. */
+const DRAFT_KEY = "powerjacked-draft-v1";
+const DRAFT_MAX_AGE = 14*864e5;       // a fortnight; older drafts are forgotten
+let draftDay = null, draftTimer = null;
+const $id = id => document.getElementById(id);
+function readDrafts(){
+  try{ const o = JSON.parse(localStorage.getItem(DRAFT_KEY));
+    if(o && o.drafts){
+      const out = {}, now = Date.now();
+      Object.keys(o.drafts).forEach(d=>{ const x = o.drafts[d];
+        if(x && now - x.at < DRAFT_MAX_AGE) out[d] = x; });
+      return out; }
+  }catch(e){}
+  return {};
+}
+function writeDrafts(drafts){
+  try{
+    if(Object.keys(drafts).length) localStorage.setItem(DRAFT_KEY, JSON.stringify({drafts}));
+    else localStorage.removeItem(DRAFT_KEY);
+    return true;
+  }catch(e){ return false; }
+}
+function resetSideFields(){
+  ["tZone2","tHrAvg","tHrMax"].forEach(i=> $id(i).value = "");
+  ["mobLower","mobUpper"].forEach(i=>{ const c = $id(i);
+    c.checked = false; c.closest(".chk").classList.remove("on"); });
+}
+function draftSnapshot(day){
+  const snap = {at:Date.now(), day, date:$id("tDate").value,
+    z2:$id("tZone2").value, hrAvg:$id("tHrAvg").value, hrMax:$id("tHrMax").value,
+    lower:$id("mobLower").checked, upper:$id("mobUpper").checked, ex:[]};
+  if(draft && draft.day === day)
+    snap.ex = draft.ex.map(e=>({name:e.def.name, ss:!!e.ss,
+      sets:e.sets.map(s=>{ const kg = parseFloat(s.kg);
+        return {reps:s.reps, kg:isNaN(kg) ? "" : fromUnit(kg), rpe:s.rpe}; })}));
+  return snap;
+}
+const draftHasData = s => s.ex.some(e=>e.sets.some(x=>x.reps!=="" || x.kg!=="" || x.rpe!==""))
+  || !!(s.z2 || s.hrAvg || s.hrMax || s.lower || s.upper);
+function showDraftState(msg){
+  $id("tDraftNote").textContent = msg || "";
+  const has = Object.keys(readDrafts()).length > 0;
+  document.querySelector('nav button[data-view="training"]').classList.toggle("dot", has);
+}
+function saveDraftNow(day){
+  clearTimeout(draftTimer); draftTimer = null;
+  if(!day) return;
+  const drafts = readDrafts(), snap = draftSnapshot(day);
+  if(draftHasData(snap)) drafts[day] = snap; else delete drafts[day];
+  const ok = writeDrafts(drafts);
+  const t = new Date(snap.at).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
+  showDraftState(!ok ? "Could not autosave on this device. Press Save session before you leave."
+    : drafts[day] ? "Autosaved on this device at " + t + ". It stays until you press Save session."
+    : "");
+}
+function dropDraft(day){
+  clearTimeout(draftTimer); draftTimer = null;
+  const drafts = readDrafts(); delete drafts[day]; writeDrafts(drafts); showDraftState("");
+}
+function queueDraft(){ clearTimeout(draftTimer); draftTimer = setTimeout(()=>saveDraftNow($id("tDay").value), 400); }
+// put a stored draft back on screen; false if its session day no longer exists
+function applyDraft(snap){
+  const sel = $id("tDay");
+  if(![...sel.options].some(o=>o.value === snap.day)) return false;
+  sel.value = snap.day;
+  if(snap.date) $id("tDate").value = snap.date;
+  $id("tZone2").value = snap.z2 || ""; $id("tHrAvg").value = snap.hrAvg || "";
+  $id("tHrMax").value = snap.hrMax || "";
+  [["mobLower", snap.lower], ["mobUpper", snap.upper]].forEach(([i,v])=>{
+    const c = $id(i); c.checked = !!v; c.closest(".chk").classList.toggle("on", !!v); });
+  draft = null;
+  if(dayKind(snap.day) === "lift"){
+    draft = buildDraft(snap.day, false);
+    snap.ex.forEach(se=>{
+      const e = draft.ex.find(x=>x.def.name === se.name); if(!e) return;
+      e.sets = se.sets.map(x=>({reps:x.reps, kg:x.kg === "" ? "" : loadTxt(x.kg), rpe:x.rpe}));
+      e.ss = !!se.ss; });
+  }
+  renderTraining();
+  showDraftState("Restored from this device. It stays until you press Save session.");
+  return true;
+}
+// on open: bring back the most recently touched unsaved session
+function restoreDraftOnOpen(){
+  const drafts = readDrafts(), days = Object.keys(drafts);
+  showDraftState("");
+  if(!days.length) return;
+  days.sort((a,b)=> drafts[b].at - drafts[a].at);
+  for(const d of days){
+    if(applyDraft(drafts[d])){ toast("Restored your unsaved " + d + " session"); return; }
+  }
+}
+["input","change","click"].forEach(ev=> $id("v-training").addEventListener(ev, queueDraft));
+document.addEventListener("visibilitychange", ()=>{
+  if(document.visibilityState === "hidden" && draftTimer) saveDraftNow($id("tDay").value); });
+window.addEventListener("pagehide", ()=>{ if(draftTimer) saveDraftNow($id("tDay").value); });
 
 /* ---------- rehab ---------- */
 // Achilles maintenance: one session flag, the added load and the morning pain score per day.
@@ -2740,6 +2855,7 @@ document.getElementById("ghForget").addEventListener("click", ()=>{
 });
 
 renderAll();
+restoreDraftOnOpen();
 // a device that is already connected treats the repo as the record on open
 if(ghReady()){
   const fr = document.getElementById("firstRun");

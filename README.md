@@ -50,6 +50,11 @@ Consequences worth knowing:
 - Two devices editing while offline merge per record rather than overwriting. Records are
   keyed by date, so nothing another device wrote is dropped.
 
+A session you are part-way through logging is also copied to the browser a moment after
+every change (one draft per session day, kept for 14 days), so closing the tab or reloading
+does not lose it. The draft is local only and never synced; **Save session** commits it to
+the record and removes the draft.
+
 ## Setup on a new device
 
 1. Create a fine-grained personal access token at
