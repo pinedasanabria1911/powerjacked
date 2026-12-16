@@ -82,6 +82,11 @@ weights, so a bike block logged either way records the same three numbers. Cardi
 mobility days do not count toward the weekly session floor, which is about lifting; the
 dashboard tile reports them beside it. They export as `cardio.csv` and `mobility.csv`.
 
+A lifting session also takes **R wrist max pain (0-10)**, the worst the right wrist got
+during the session. Blank means not recorded; 0 is kept. The check-in summary flags any
+session above 3/10 and any lifting session in the last 7 days without a value, and the
+values export as `wrist.csv`.
+
 ## Program
 
 The gym program is the Phase A plan (Nov 12 to Nov 30, 2026, last updated 2026-11-16): pre-Houston,

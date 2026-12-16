@@ -455,6 +455,8 @@ nav button[aria-current="true"]{background:var(--accent-soft);color:var(--accent
             <input type="number" id="tHrAvg" inputmode="numeric" placeholder="—"></div>
           <div class="f"><label for="tHrMax">Max HR (bpm)</label>
             <input type="number" id="tHrMax" inputmode="numeric" placeholder="—"></div>
+          <div class="f" id="wristF"><label for="tWrist">R wrist max pain (0-10)</label>
+            <input type="number" id="tWrist" inputmode="numeric" min="0" max="10" step="1" placeholder="—"></div>
           <div class="f" style="justify-content:flex-end">
             <p class="hint" id="z2Warn"></p></div>
         </div>
@@ -469,7 +471,7 @@ nav button[aria-current="true"]{background:var(--accent-soft);color:var(--accent
         <header><span class="lbl">Session history</span><span class="note" id="tCount"></span></header>
         <div class="scroll">
           <table>
-            <thead><tr><th>Date</th><th>Day</th><th>Sets</th><th id="tTonHd">Tonnage kg</th><th>Avg RPE</th><th>Z2</th></tr></thead>
+            <thead><tr><th>Date</th><th>Day</th><th>Sets</th><th id="tTonHd">Tonnage kg</th><th>Avg RPE</th><th>Z2</th><th>Wrist</th></tr></thead>
             <tbody id="tRows"></tbody>
           </table>
         </div>
@@ -1246,6 +1248,7 @@ function renderTraining(){
   document.getElementById("liftPane").classList.toggle("hidden", !lift);
   document.getElementById("mobPane").classList.toggle("hidden", kind !== "mobility");
   document.getElementById("z2Pane").classList.toggle("hidden", kind === "mobility");
+  document.getElementById("wristF").classList.toggle("hidden", !lift);
   ["tPrefill","tClear"].forEach(id=>
     document.getElementById(id).classList.toggle("hidden", !lift));
   document.getElementById("tZone2Lbl").textContent =
@@ -1309,11 +1312,11 @@ function renderSessionHistory(){
     const kind = dayKind(w.day);
     if(kind !== "lift") return `<tr><td>${fmtDate(w.date)}</td><td>${esc(w.day)}</td>
       <td class="det" colspan="3">${esc(kind === "mobility" ? mobilityText(w) : "Zone 2 cardio")}</td>
-      <td>${z2}</td></tr>`;
+      <td>${z2}</td><td>–</td></tr>`;
     const rpes = w.exercises.flatMap(e=>e.sets.map(s=>s.rpe)).filter(v=>v);
     return `<tr><td>${fmtDate(w.date)}</td><td>${esc(w.day)}</td><td>${setCount(w)}</td>
       <td>${n0(toUnit(tonnage(w)))}</td><td>${n1(mean(rpes))}</td>
-      <td>${z2}</td></tr>`;
+      <td>${z2}</td><td${w.wristPain > 3 ? ' class="c-crit"' : ""}>${w.wristPain ?? "–"}</td></tr>`;
   }).join("");
 }
 
@@ -1732,6 +1735,11 @@ document.getElementById("tSave").addEventListener("click", ()=>{
   const z2 = parseInt(document.getElementById("tZone2").value) || 0;
   const hrAvg = parseInt(document.getElementById("tHrAvg").value) || 0;
   const hrMax = parseInt(document.getElementById("tHrMax").value) || 0;
+  // blank means not recorded; 0 is a real answer and is kept
+  const wristRaw = document.getElementById("tWrist").value.trim();
+  const wrist = wristRaw === "" ? null : Number(wristRaw);
+  if(wrist != null && !(Number.isInteger(wrist) && wrist >= 0 && wrist <= 10)){
+    toast("Wrist pain is a whole number from 0 to 10"); return; }
   let rec;
   if(kind === "mobility"){
     const lower = document.getElementById("mobLower").checked;
@@ -1755,6 +1763,7 @@ document.getElementById("tSave").addEventListener("click", ()=>{
         }).filter(e=>e.sets.length));
       if(!exercises.length){ toast("Log at least one set"); return; }
       rec = {date, day, zone2:z2, exercises};
+      if(wrist != null) rec.wristPain = wrist;
     }
     if(hrAvg) rec.hrAvg = hrAvg;
     if(hrMax) rec.hrMax = hrMax;
@@ -1762,7 +1771,7 @@ document.getElementById("tSave").addEventListener("click", ()=>{
   S.workouts = S.workouts.filter(w=>!(w.date===date && w.day===day));
   S.workouts.push(rec);
   save(); draft = null; dropDraft(day);
-  ["tZone2","tHrAvg","tHrMax"].forEach(i=> document.getElementById(i).value = "");
+  ["tZone2","tHrAvg","tHrMax","tWrist"].forEach(i=> document.getElementById(i).value = "");
   ["mobLower","mobUpper"].forEach(i=>{ const c = document.getElementById(i);
     c.checked = false; c.closest(".chk").classList.remove("on"); });
   renderAll();
@@ -1798,13 +1807,14 @@ function writeDrafts(drafts){
   }catch(e){ return false; }
 }
 function resetSideFields(){
-  ["tZone2","tHrAvg","tHrMax"].forEach(i=> $id(i).value = "");
+  ["tZone2","tHrAvg","tHrMax","tWrist"].forEach(i=> $id(i).value = "");
   ["mobLower","mobUpper"].forEach(i=>{ const c = $id(i);
     c.checked = false; c.closest(".chk").classList.remove("on"); });
 }
 function draftSnapshot(day){
   const snap = {at:Date.now(), day, date:$id("tDate").value,
     z2:$id("tZone2").value, hrAvg:$id("tHrAvg").value, hrMax:$id("tHrMax").value,
+    wrist:$id("tWrist").value,
     lower:$id("mobLower").checked, upper:$id("mobUpper").checked, ex:[]};
   if(draft && draft.day === day)
     snap.ex = draft.ex.map(e=>({name:e.def.name, ss:!!e.ss,
@@ -1813,7 +1823,7 @@ function draftSnapshot(day){
   return snap;
 }
 const draftHasData = s => s.ex.some(e=>e.sets.some(x=>x.reps!=="" || x.kg!=="" || x.rpe!==""))
-  || !!(s.z2 || s.hrAvg || s.hrMax || s.lower || s.upper);
+  || !!(s.z2 || s.hrAvg || s.hrMax || s.wrist || s.lower || s.upper);
 function showDraftState(msg){
   $id("tDraftNote").textContent = msg || "";
   const has = Object.keys(readDrafts()).length > 0;
@@ -1842,7 +1852,7 @@ function applyDraft(snap){
   sel.value = snap.day;
   if(snap.date) $id("tDate").value = snap.date;
   $id("tZone2").value = snap.z2 || ""; $id("tHrAvg").value = snap.hrAvg || "";
-  $id("tHrMax").value = snap.hrMax || "";
+  $id("tHrMax").value = snap.hrMax || ""; $id("tWrist").value = snap.wrist ?? "";
   [["mobLower", snap.lower], ["mobUpper", snap.upper]].forEach(([i,v])=>{
     const c = $id(i); c.checked = !!v; c.closest(".chk").classList.toggle("on", !!v); });
   draft = null;
@@ -2271,6 +2281,12 @@ function buildSummary(){
   const achPain = r7.filter(d=>d.pain > 3);
   if(achPain.length) flags.push("Morning Achilles pain above 3/10 on " + achPain.length + " day(s), max "
     + Math.max(...achPain.map(d=>d.pain)) + "/10");
+  const w7lift = w7.filter(w=>dayKind(w.day)==="lift");
+  const wristHigh = w7lift.filter(w=>w.wristPain > 3);
+  if(wristHigh.length) flags.push("R wrist pain above 3/10 in " + wristHigh.length + " session(s), max "
+    + Math.max(...wristHigh.map(w=>w.wristPain)) + "/10");
+  const wristMissing = w7lift.filter(w=>w.wristPain == null).length;
+  if(wristMissing) flags.push("R wrist pain not logged in " + wristMissing + " of " + w7lift.length + " lifting session(s)");
   if(n7.length < 7) flags.push("Nutrition logged on " + n7.length + "/7 days");
   const lowProt = n7.filter(d=>d.protein_g < pt).length;
   if(lowProt) flags.push("Protein below " + pt + " g on " + lowProt + " of " + n7.length + " logged days");
@@ -2314,6 +2330,8 @@ function buildSummary(){
       volume_audit: audit,
       volume_audit_note: "sets logged in 7 days vs sets your program prescribes per week; a set counts toward every muscle group its exercise lists",
       top_lift_progressions: topLiftProgressions(7, 4),
+      r_wrist_max_pain: w7.filter(w=>dayKind(w.day)==="lift")
+        .map(w=>({date:w.date, session:w.day, pain:w.wristPain ?? null})),
       zone2_minutes: w7.reduce((a,w)=>a+(w.zone2||0), 0),
       cardio_sessions: w7.filter(w=>dayKind(w.day)==="cardio").map(w=>({
         date:w.date, zone2_min:w.zone2||0, avg_hr:w.hrAvg ?? null, max_hr:w.hrMax ?? null})),
@@ -2445,6 +2463,9 @@ function exportTables(){
   })));
   t.push({name:"training.csv", text: csv(
     ["date","session","position","exercise","set_number","reps","load_kg","rpe"], sets)});
+  t.push({name:"wrist.csv", text: csv(
+    ["date","session","r_wrist_max_pain"],
+    S.workouts.filter(w=>w.wristPain != null).map(w=>[w.date, w.day, w.wristPain]))});
   t.push({name:"nutrition.csv", text: csv(
     ["date","kcal","protein_g","carbs_g","fat_g"],
     S.nutrition.map(d=>[d.date, d.kcal, d.protein_g, d.carb_g, d.fat_g]))});
